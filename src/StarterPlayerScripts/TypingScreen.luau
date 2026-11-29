@@ -6,8 +6,8 @@ local SoundManager = require(script.Parent.SoundManager)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local TextService = game:GetService("TextService")
 local Layout = require(script.Parent.Layout)
+local TypingFit = require(script.Parent.TypingFit)
 local Workspace = game:GetService("Workspace")
 
 local constants = require(ReplicatedStorage.Shared.IngameConstants)
@@ -131,7 +131,8 @@ function TypingScreen.bind(root: Frame): () -> ()
 	scoreLabel.TextXAlignment = Enum.TextXAlignment.Center
 	scoreLabel.TextYAlignment = Enum.TextYAlignment.Center
 	scoreLabel.Text = ""
-	scoreLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	scoreLabel.TextWrapped = false
+	scoreLabel.TextTruncate = Enum.TextTruncate.None
 	scoreLabel.ZIndex = 6
 	UiChrome.round(scoreLabel)
 	scoreLabel.Parent = column
@@ -146,7 +147,8 @@ function TypingScreen.bind(root: Frame): () -> ()
 	rankButton.TextXAlignment = Enum.TextXAlignment.Center
 	rankButton.TextYAlignment = Enum.TextYAlignment.Center
 	rankButton.Text = ""
-	rankButton.TextTruncate = Enum.TextTruncate.AtEnd
+	rankButton.TextWrapped = false
+	rankButton.TextTruncate = Enum.TextTruncate.None
 	rankButton.ZIndex = 6
 	UiChrome.round(rankButton)
 	rankButton.Parent = column
@@ -158,7 +160,7 @@ function TypingScreen.bind(root: Frame): () -> ()
 	questionPanel.ZIndex = 6
 	questionPanel.Parent = column
 	UiChrome.paint(questionPanel, "panel")
-	questionPanel.BackgroundTransparency = 0.2
+	questionPanel.BackgroundTransparency = 0.1
 
 	local questionText = Instance.new("TextLabel")
 	questionText.Name = "PromptText"
@@ -168,6 +170,7 @@ function TypingScreen.bind(root: Frame): () -> ()
 	questionText.Font = Enum.Font.GothamMedium
 	questionText.TextColor3 = UiChrome.Navy
 	questionText.TextWrapped = false
+	questionText.TextTruncate = Enum.TextTruncate.None
 	questionText.TextXAlignment = Enum.TextXAlignment.Center
 	questionText.TextYAlignment = Enum.TextYAlignment.Center
 	questionText.Text = ""
@@ -179,7 +182,8 @@ function TypingScreen.bind(root: Frame): () -> ()
 	glossLabel.BackgroundTransparency = 1
 	glossLabel.Font = Enum.Font.Gotham
 	glossLabel.TextColor3 = UiChrome.Navy
-	glossLabel.TextWrapped = true
+	glossLabel.TextWrapped = false
+	glossLabel.TextTruncate = Enum.TextTruncate.None
 	glossLabel.TextXAlignment = Enum.TextXAlignment.Center
 	glossLabel.TextYAlignment = Enum.TextYAlignment.Center
 	glossLabel.Text = ""
@@ -192,6 +196,8 @@ function TypingScreen.bind(root: Frame): () -> ()
 	pointsLabel.BackgroundTransparency = 1
 	pointsLabel.Font = Enum.Font.GothamBold
 	pointsLabel.TextColor3 = Color3.fromRGB(255, 214, 102)
+	pointsLabel.TextWrapped = false
+	pointsLabel.TextTruncate = Enum.TextTruncate.None
 	pointsLabel.TextXAlignment = Enum.TextXAlignment.Right
 	pointsLabel.TextYAlignment = Enum.TextYAlignment.Center
 	pointsLabel.Text = ""
@@ -224,11 +230,24 @@ function TypingScreen.bind(root: Frame): () -> ()
 	inputLabel.Font = Enum.Font.GothamMedium
 	inputLabel.TextXAlignment = Enum.TextXAlignment.Center
 	inputLabel.TextYAlignment = Enum.TextYAlignment.Center
-	inputLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	inputLabel.Text = ""
+	inputLabel.ClipsDescendants = true
+	inputLabel.TextTruncate = Enum.TextTruncate.None
 	inputLabel.ZIndex = 6
 	UiChrome.round(inputLabel)
 	inputLabel.Parent = column
+	local inputText = Instance.new("TextLabel")
+	inputText.Name = "Value"
+	inputText.BackgroundTransparency = 1
+	inputText.Font = Enum.Font.GothamMedium
+	inputText.TextColor3 = UiChrome.Navy
+	inputText.TextXAlignment = Enum.TextXAlignment.Left
+	inputText.TextYAlignment = Enum.TextYAlignment.Center
+	inputText.TextWrapped = false
+	inputText.TextTruncate = Enum.TextTruncate.None
+	inputText.Text = ""
+	inputText.ZIndex = 7
+	inputText.Parent = inputLabel
 
 	local IVORY = Color3.fromRGB(244, 232, 208)
 	local CURL = Color3.fromRGB(214, 186, 140)
@@ -316,8 +335,54 @@ function TypingScreen.bind(root: Frame): () -> ()
 	local compactRanks = false
 	local lastQuestionHeight = 0
 	local lastTextSize = 28
+	local statusWidth = { time = 0, score = 0, rank = 0 }
+	local statusPreferred = 14
+	local inputBox = { width = 0, height = 0, preferred = 14 }
 
-	local measuredText, measuredWidth, measuredSize = "", -1, -1
+	local function fitStatus()
+		if statusWidth.time <= 0 then
+			return
+		end
+		local preferred = statusPreferred
+		local limit = math.max(1, statusWidth.time - 16)
+		local size = TypingLayout.fitTextSize(function(textSize: number)
+			local extra = if doubleMark.Visible and doubleMark.Text ~= "" then TypingFit.width(doubleMark.Text, doubleMark.Font, textSize * 2) + 4 else 0
+			return TypingFit.width(timeValue.Text, timeValue.Font, textSize) + extra
+		end, limit, preferred, 1)
+		timeValue.TextSize = size
+		doubleMark.TextSize = size * 2
+		TypingFit.apply(scoreLabel, statusWidth.score, preferred, 1)
+		TypingFit.apply(rankButton, statusWidth.rank, preferred, 1)
+	end
+
+	local function placeInputText()
+		if inputBox.width <= 0 then
+			return
+		end
+		local view = math.max(1, inputBox.width - 16)
+		local size = TypingFit.size(inputText.Text, inputText.Font, view, inputBox.preferred, TypingLayout.MinReadable)
+		local measured = TypingFit.width(inputText.Text, inputText.Font, size)
+		inputText.TextSize = size
+		inputText.Size = UDim2.fromOffset(math.max(1, measured), inputBox.height)
+		inputText.Position = UDim2.fromOffset(8 + TypingLayout.lineOffset(measured, view), 0)
+	end
+
+	local function paintInput(answer: string, shown: boolean)
+		if not shown then
+			inputText.Text = ""
+			inputText.TextTransparency = 0
+			inputText.TextColor3 = UiChrome.Navy
+			placeInputText()
+			return
+		end
+		local placeholder = buffer == ""
+		inputText.Text = if placeholder then Localization.getText("Match.TypeHere") else buffer
+		inputText.TextTransparency = if placeholder then 0.35 else 0
+		local warn = (not placeholder) and answer ~= "" and QuestionRules.inputMismatch(buffer, answer)
+		inputText.TextColor3 = if warn then TypingFit.Mismatch else UiChrome.Navy
+		placeInputText()
+	end
+
 	local function layoutGloss(questionHeight: number, textSize: number)
 		lastQuestionHeight = questionHeight
 		lastTextSize = textSize
@@ -325,28 +390,29 @@ function TypingScreen.bind(root: Frame): () -> ()
 		glossLabel.Text = gloss
 		local band = TypingLayout.matchDetailHeight(questionHeight)
 		glossLabel.Visible = gloss ~= ""
-		glossLabel.Position = UDim2.new(0, 8, 1, -band)
-		glossLabel.Size = UDim2.new(1, -16, 0, band)
-		glossLabel.TextSize = math.clamp(band - 3, 10, 18)
-		pointsLabel.Position = UDim2.new(1, -80, 1, -band)
-		pointsLabel.Size = UDim2.fromOffset(72, band)
-		pointsLabel.TextSize = math.clamp(band - 3, 10, 22)
+		glossLabel.TextWrapped = false
+		glossLabel.TextTruncate = Enum.TextTruncate.None
+		local panelWidth = questionPanel.Size.X.Offset
+		local inner = math.max(1, panelWidth - 16)
+		local pointsSize = math.clamp(band - 3, 10, 22)
+		local pointsText = pointsLabel.Text
+		local pointsWidth = if pointsText ~= "" then TypingFit.width(pointsText, pointsLabel.Font, pointsSize) + 8 else 0
+		local glossGap = if pointsWidth > 0 then 6 else 0
+		local glossView = math.max(1, inner - pointsWidth - glossGap)
+		glossLabel.Position = UDim2.fromOffset(8, math.max(0, questionHeight - band))
+		glossLabel.Size = UDim2.fromOffset(glossView, band)
+		glossLabel.TextSize = TypingFit.size(gloss, glossLabel.Font, glossView, math.clamp(band - 3, 10, 18), 1)
+		pointsLabel.Visible = pointsText ~= ""
+		pointsLabel.TextWrapped = false
+		pointsLabel.TextTruncate = Enum.TextTruncate.None
+		pointsLabel.TextSize = pointsSize
+		pointsLabel.Size = UDim2.fromOffset(math.max(pointsWidth, 1), band)
+		pointsLabel.Position = UDim2.new(1, -(8 + pointsWidth), 1, -band)
 		questionText.Size = UDim2.new(1, -16, 0, math.max(1, questionHeight - band - 4))
-		local width = math.max(1, questionPanel.Size.X.Offset - 16)
+		questionText.TextWrapped = false
+		questionText.TextTruncate = Enum.TextTruncate.None
 		local preferred = math.max(1, math.min(textSize, questionHeight - band - 6))
-		local prompt = questionText.Text
-		if prompt ~= measuredText or width ~= measuredWidth or preferred ~= measuredSize then
-			measuredText, measuredWidth, measuredSize = prompt, width, preferred
-			local function fits(size: number): boolean
-				return TextService:GetTextSize(prompt, size, questionText.Font, Vector2.new(100000, 1000)).X <= width
-			end
-			local low, high = 1, preferred
-			while low < high do
-				local mid = math.ceil((low + high) / 2)
-				if fits(mid) then low = mid else high = mid - 1 end
-			end
-			questionText.TextSize = low
-		end
+		questionText.TextSize = TypingFit.size(questionText.Text, questionText.Font, inner, preferred, 1)
 	end
 	local rankRows: {TextLabel} = {}
 
@@ -492,40 +558,41 @@ function TypingScreen.bind(root: Frame): () -> ()
 		local rankLine = Localization.getText("Match.MyRank", nil, { rank = rankText })
 		local toggle = if ranksOpen then Localization.getText("Match.HideRanks") else Localization.getText("Match.ShowRanks")
 		rankButton.Text = rankLine .. " " .. toggle
+		local showInput = false
+		local answerText = ""
 		if armed and session ~= nil and session.text ~= "" then
 			questionText.Text = string.gsub(session.text, "[\r\n]+", " ")
 			pointsLabel.Text = Localization.getText("Match.Points", nil, { points = tostring(session.points) })
 			pointsLabel.TextColor3 = colorFromHex(session.colorHex)
 			questionPanel.ImageColor3 = Color3.new(1, 1, 1)
 			questionPanel.BackgroundColor3 = UiChrome.White
-			inputLabel.Text = if buffer == "" then Localization.getText("Match.TypeHere") else buffer
-			inputLabel.TextTransparency = if buffer == "" then 0.35 else 0
-			inputLabel.TextColor3 = UiChrome.Navy
+			showInput = true
+			answerText = session.text
 		elseif armed and lastReason == "closed" then
 			questionText.Text = Localization.getText("Match.NoQuestion")
 			pointsLabel.Text = ""
 			questionPanel.ImageColor3 = Color3.new(1, 1, 1)
 			questionPanel.BackgroundColor3 = UiChrome.White
-			inputLabel.Text = ""
 		else
 			questionText.Text = ""
 			pointsLabel.Text = ""
 			questionPanel.ImageColor3 = Color3.new(1, 1, 1)
 			questionPanel.BackgroundColor3 = UiChrome.White
-			inputLabel.Text = if buffer == "" then Localization.getText("Match.TypeHere") else buffer
-			inputLabel.TextColor3 = UiChrome.Navy
-			inputLabel.TextTransparency = if buffer == "" then 0.35 else 0
-		end
-		if lastQuestionHeight > 0 then
-			layoutGloss(lastQuestionHeight, lastTextSize)
+			showInput = true
+			answerText = if session ~= nil then session.text else ""
 		end
 		if not armed then
 			questionText.Text = ""
 			pointsLabel.Text = ""
 			glossLabel.Text = ""
 			glossLabel.Visible = false
-			inputLabel.Text = ""
+			showInput = false
 		end
+		if lastQuestionHeight > 0 then
+			layoutGloss(lastQuestionHeight, lastTextSize)
+		end
+		fitStatus()
+		paintInput(answerText, showInput)
 		renderBoard()
 	end
 
@@ -628,7 +695,7 @@ function TypingScreen.bind(root: Frame): () -> ()
 			metrics.margin
 		)
 		local origin = math.floor((size.X - viewport) / 2)
-		local x = if plan.compact then math.floor((size.X - plan.questionWidth) / 2) else origin + plan.margin
+		local x = origin + plan.margin
 		compactRanks = plan.compact
 		local promptWidth = plan.questionWidth
 		column.Position = UDim2.fromOffset(x, plan.margin)
@@ -643,11 +710,10 @@ function TypingScreen.bind(root: Frame): () -> ()
 		local iconSide = math.max(1, math.floor(side * 0.62))
 		leaveIcon.Size = UDim2.fromOffset(iconSide, iconSide)
 		timeLabel.Position = UDim2.fromOffset(infoX, 0)
-		local timeSize = math.clamp(plan.timeHeight - 8, 12, if plan.compact then 18 else 28)
-		timeValue.TextSize = timeSize
-		doubleMark.TextSize = timeSize * 2
-		scoreLabel.TextSize = timeSize
-		rankButton.TextSize = timeSize
+		statusPreferred = math.clamp(plan.timeHeight - 8, 12, if plan.compact then 18 else 28)
+		statusWidth.time = cell
+		statusWidth.score = cell
+		statusWidth.rank = cell + infoSpare
 		timeLabel.Size = UDim2.fromOffset(cell, side)
 		scoreLabel.Position = UDim2.fromOffset(infoX + cell, 0)
 		scoreLabel.Size = UDim2.fromOffset(cell, side)
@@ -660,16 +726,19 @@ function TypingScreen.bind(root: Frame): () -> ()
 		layoutGloss(plan.questionHeight, plan.textSize)
 		inputLabel.Position = UDim2.fromOffset(0, plan.timeHeight + plan.gap + plan.questionHeight + plan.gap)
 		inputLabel.Size = UDim2.fromOffset(promptWidth, plan.inputHeight)
-		inputLabel.TextSize = plan.inputTextSize
+		inputBox.width = promptWidth
+		inputBox.height = plan.inputHeight
+		inputBox.preferred = plan.inputTextSize
+		fitStatus()
+		placeInputText()
 		pad:placeInput(inputLabel)
 		rankPanel.Visible = ranksOpen
 		rankPanel.Position = UDim2.fromOffset(x, plan.margin + plan.timeHeight + plan.gap)
 		rankPanel.Size = UDim2.fromOffset(promptWidth, plan.questionHeight)
 		rankList.Size = UDim2.fromScale(1, 1)
-		local keyWidth = math.max(0, viewport - plan.margin * 2)
 		pad:layout(
-			UDim2.fromOffset(origin + plan.margin, size.Y - plan.margin - plan.keyBlock),
-			keyWidth,
+			UDim2.fromOffset(x, size.Y - plan.margin - plan.keyBlock),
+			promptWidth,
 			plan.rowHeight,
 			plan.gap,
 			plan.showKeys
@@ -759,6 +828,7 @@ function TypingScreen.bind(root: Frame): () -> ()
 			echo = ""
 			sentMark = ""
 			pad:composeSettled()
+			pad:stopRepeat()
 			pad:setText("")
 			locked = false
 			lastReason = nil
@@ -778,6 +848,7 @@ function TypingScreen.bind(root: Frame): () -> ()
 		local playing = id > 0 and not screenOverlay()
 		open = playing
 		local typing = if session ~= nil then session.typing else SettingsState.sessionTyping()
+		pad:setLanguage(typing)
 		pad:setIme(playing and QuestionRules.usesIme(typing))
 		local phase = matchPhase()
 		MatchCamera.setOrbit(phase == "Result" and Players.LocalPlayer:GetAttribute("InMatch") == true)
@@ -802,11 +873,13 @@ function TypingScreen.bind(root: Frame): () -> ()
 				SoundManager.play("UIError")
 			end
 		end
+		if session then pad:setLanguage(session.typing) end
 		pad:setIme(session ~= nil and QuestionRules.usesIme(session.typing))
 		if session == nil or session.issue ~= previous then
 			sentMark = ""
 			locked = false
 			pad:composeSettled()
+			pad:stopRepeat()
 		elseif message.reason == "mismatch" then
 			locked = false
 		end

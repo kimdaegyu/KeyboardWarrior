@@ -74,6 +74,17 @@ local LETTER_ROWS = {
 	{ "z", "x", "c", "v", "b", "n", "m" },
 }
 
+-- The accent selector temporarily replaces the top letter row.
+local ACCENTS: {[string]: {string}} = {
+	es = { "á", "é", "í", "ó", "ú", "ü" },
+	pt = { "á", "à", "â", "ã", "é", "ê", "í", "ó", "ô", "õ", "ú" },
+}
+local DIRECT_KEYS: {[string]: {string}} = {
+	id = { "-" },
+	es = { "ñ" },
+	pt = { "ç", "-" },
+}
+
 local KEY_CHARS: {[Enum.KeyCode]: string} = {}
 for _, row in LETTER_ROWS do
 	for _, letter in row do
@@ -252,9 +263,11 @@ end
 export type Pad = {
 	setEngaged: (self: Pad, engaged: boolean) -> (),
 	setText: (self: Pad, text: string) -> (),
+	setLanguage: (self: Pad, language: string) -> (),
 	setIme: (self: Pad, enabled: boolean) -> (),
 	composeSettled: (self: Pad) -> (),
 	settleField: (self: Pad, answer: string) -> (),
+	stopRepeat: (self: Pad) -> (),
 	placeInput: (self: Pad, target: GuiObject) -> (),
 	inputMethod: (self: Pad) -> string,
 	layout: (self: Pad, position: UDim2, width: number, rowHeight: number, gap: number, showKeys: boolean) -> (),
@@ -306,6 +319,9 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 	local lastNativeKey: Enum.KeyCode? = nil
 	local releasedLetter: {key: Enum.KeyCode, text: string}? = nil
 	local pendingRepeat: {before: string, letter: string, key: Enum.KeyCode}? = nil
+	local backspaceRepeat = InputPress.beginRepeat()
+	local suspendCapture = false
+	local resumeAfterBackspace = false
 	local applyHangul: (Enum.KeyCode) -> ()
 	local keysBound = false
 	local alive = true
@@ -362,7 +378,7 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 	end
 
 	local function captureHardware()
-		if UserInputService.TouchEnabled then
+		if suspendCapture or UserInputService.TouchEnabled then
 			return
 		end
 		if not engaged or not alive or shouldYield() or hardware:IsFocused() then
@@ -502,6 +518,18 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 			then "ignored"
 			elseif sampled then InputPress.sample(strokes, sample, down)
 			else InputPress.event(strokes, sample, down)
+		if phase == "end" and token == "backspace" then
+			InputPress.clearRepeat(backspaceRepeat)
+			if suspendCapture then
+				suspendCapture = false
+				resumeAfterBackspace = true
+			end
+		elseif phase == "begin" and token == "backspace" then
+			local owner = InputPress.backspaceOwner(decision)
+			if owner ~= nil then
+				InputPress.armRepeat(backspaceRepeat, token, owner, os.clock())
+			end
+		end
 		if decision == "textbox" and InputPress.releasesHold(decision, token) then
 			hold = false
 			lastNativeKey = key
@@ -612,8 +640,27 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 		end)
 	end
 
+	-- blockHeld keeps a key that is still down from deleting the next question.
+	-- releaseNative drops the text box so its own repeat stops, and focus stays
+	-- away until that key comes up.
+	local function disarmRepeat(blockHeld: boolean, releaseNative: boolean)
+		local native = releaseNative and backspaceRepeat.armed and backspaceRepeat.owner == "native"
+		if blockHeld and backspaceRepeat.armed and backspaceRepeat.key ~= nil then
+			InputPress.quietKey(strokes, backspaceRepeat.key)
+		end
+		InputPress.clearRepeat(backspaceRepeat)
+		if native then
+			suspendCapture = true
+			releaseHardware()
+		end
+	end
+
 	local function yieldNow()
 		lastNativeKey, releasedLetter, pendingRepeat = nil, nil, nil
+		if backspaceRepeat.armed and backspaceRepeat.owner == "native" then
+			suspendCapture = true
+		end
+		InputPress.clearRepeat(backspaceRepeat)
 		resumeToken += 1
 		InputPress.holdQuiet(strokes)
 		unbindAction()
@@ -663,8 +710,13 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 		compose = QuestionRules.composeIdle()
 	end
 
+	function pad:stopRepeat()
+		disarmRepeat(true, true)
+	end
+
 	function pad:settleField(answer: string)
 		lastNativeKey, releasedLetter, pendingRepeat = nil, nil, nil
+		disarmRepeat(true, true)
 		hold = true
 		sealed = answer
 		sawKeyboard = false
@@ -735,6 +787,7 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 			applyInputChrome()
 			return
 		end
+		disarmRepeat(true, false)
 		HangulInput.clear(syllable)
 		compose = QuestionRules.composeIdle()
 		lastNativeKey, releasedLetter, pendingRepeat = nil, nil, nil
@@ -750,6 +803,9 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 	end
 
 	function pad:setEngaged(nextEngaged: boolean)
+		if not nextEngaged then
+			disarmRepeat(true, false)
+		end
 		if nextEngaged == engaged then
 			if engaged and not controlsReady then
 				setControlClaim(actionName, true)
@@ -782,6 +838,7 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 
 	hardware.FocusLost:Connect(function(enterPressed: boolean)
 		lastNativeKey, releasedLetter, pendingRepeat = nil, nil, nil
+		InputPress.clearRepeat(backspaceRepeat)
 		InputPress.holdQuiet(strokes)
 		if not engaged or UserInputService.TouchEnabled then
 			return
@@ -847,6 +904,26 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 			if not alive then
 				return
 			end
+			local backspaceDown = UserInputService:IsKeyDown(Enum.KeyCode.Backspace)
+			InputPress.expireQuiet(strokes, "backspace", backspaceDown)
+			if suspendCapture and not backspaceDown then
+				suspendCapture = false
+				resumeAfterBackspace = engaged
+			end
+			if resumeAfterBackspace and engaged then
+				resumeAfterBackspace = false
+				scheduleResume()
+			end
+			if shouldYield() then
+				if backspaceRepeat.armed and backspaceRepeat.owner == "native" then
+					suspendCapture = true
+				end
+				if backspaceRepeat.armed then
+					InputPress.clearRepeat(backspaceRepeat)
+				end
+			elseif not hold and InputPress.takeRepeats(backspaceRepeat, os.clock()) > 0 then
+				applyKey(Enum.KeyCode.Backspace)
+			end
 			finishRepeat()
 			if engaged then
 				silenceCameraKeys(true)
@@ -893,6 +970,15 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 	}
 
 	local rowButtons: {{TextButton}} = {}
+	local rows: {Frame} = {}
+	local selectedLanguage = "en"
+	local accentButtons: {TextButton} = {}
+	local accentMode = false
+	local function closeAccents()
+		accentMode = false
+		rows[1].Visible = true
+		for _, button in accentButtons do button.Visible = false end
+	end
 	local rowWeights: {{number}?} = {}
 	for index, letters in LETTER_ROWS do
 		local row = Instance.new("Frame")
@@ -905,10 +991,12 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 			local button = makeButton(row, string.upper(letter), string.upper(letter), "keycap")
 			button.Activated:Connect(function()
 				markTouch()
+				closeAccents()
 				insertText(letter)
 			end)
 			table.insert(buttons, button)
 		end
+		rows[index] = row
 		rowButtons[index] = buttons
 	end
 
@@ -934,6 +1022,65 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 	end)
 	rowButtons[4] = { backspaceButton, spaceButton, enterButton }
 	rowWeights[4] = { 1.8, 3.2, 1.8 }
+
+	local accentRow = Instance.new("Frame")
+	accentRow.Name = "Accents"
+	accentRow.BackgroundTransparency = 1
+	accentRow.ZIndex = 5
+	accentRow.Parent = keyboard
+	local extraKeys: {TextButton} = {}
+
+	function pad:setLanguage(language: string)
+		if selectedLanguage == language then return end
+		selectedLanguage = language
+		closeAccents()
+		for _, button in extraKeys do button:Destroy() end
+		for _, button in accentButtons do button:Destroy() end
+		table.clear(extraKeys)
+		table.clear(accentButtons)
+		local actions = {}
+		local weights = {}
+		local function action(button: TextButton, weight: number)
+			table.insert(actions, button)
+			table.insert(weights, weight)
+		end
+		for _, char in DIRECT_KEYS[language] or {} do
+			local button = makeButton(actionRow, "Character", char, "keycap")
+			button.Activated:Connect(function()
+				markTouch()
+				closeAccents()
+				insertText(char)
+			end)
+			table.insert(extraKeys, button)
+			action(button, 1)
+		end
+		local variants = ACCENTS[language]
+		if variants then
+			local toggle = makeButton(actionRow, "Accents", "ÁÉ", "keycap")
+			table.insert(extraKeys, toggle)
+			action(toggle, 1)
+			for _, char in variants do
+				local key = makeButton(accentRow, "Accent", char, "keycap")
+				key.Visible = false
+				key.Activated:Connect(function()
+					markTouch()
+					closeAccents()
+					insertText(char)
+				end)
+				table.insert(accentButtons, key)
+			end
+			toggle.Activated:Connect(function()
+				accentMode = not accentMode
+				rows[1].Visible = not accentMode
+				for _, key in accentButtons do key.Visible = accentMode end
+			end)
+		end
+		action(backspaceButton, 1.8)
+		action(spaceButton, 3.2)
+		action(enterButton, 1.8)
+		rowButtons[4] = actions
+		rowWeights[4] = weights
+	end
 
 	function pad:refreshLabels()
 		backspaceButton.Text = Localization.getText("Match.Backspace")
@@ -985,7 +1132,11 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 		keyboard.Visible = showKeys
 		keyboard.Position = position
 		keyboard.Size = UDim2.fromOffset(width, rowHeight * 4 + gap * 3)
+		if not showKeys then closeAccents() end
 		if showKeys then
+			if #accentButtons > 0 then
+				placeRow(accentButtons, nil, width, rowHeight, gap, 0)
+			end
 			for index, buttons in rowButtons do
 				placeRow(buttons, rowWeights[index], width, rowHeight, gap, (index - 1) * (rowHeight + gap))
 			end
@@ -1037,6 +1188,8 @@ function TypingPad.mount(parent: GuiObject, actionName: string, onDraft: (string
 		end
 		alive = false
 		resumeToken += 1
+		InputPress.clearRepeat(backspaceRepeat)
+		suspendCapture = false
 		if engaged then
 			engaged = false
 			setTypingOwner(false)

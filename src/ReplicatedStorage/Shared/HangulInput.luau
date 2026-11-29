@@ -64,6 +64,25 @@ local VOWEL_UNDO: {[number]: number} = { [9] = 8, [10] = 8, [11] = 8, [14] = 13,
 local TAIL_UNDO: {[number]: number} = {
 	[3] = 1, [5] = 4, [6] = 4, [9] = 8, [10] = 8, [11] = 8, [12] = 8, [13] = 8, [14] = 8, [15] = 8, [18] = 17,
 }
+local VOWEL_SECOND: {[number]: string} = {}
+for _, combos in VOWEL_COMBO do
+	for key, result in combos do
+		local vowelIndex = VOWEL_KEY[key]
+		if vowelIndex ~= nil then
+			VOWEL_SECOND[result] = VOWEL[vowelIndex + 1]
+		end
+	end
+end
+local JAMO_EXPAND: {[string]: {string}} = {}
+for lead, base in LEAD_UNDO do
+	JAMO_EXPAND[LEAD[lead + 1]] = { LEAD[base + 1], LEAD[base + 1] }
+end
+for vowel, base in VOWEL_UNDO do
+	local second = VOWEL_SECOND[vowel]
+	if second ~= nil then
+		JAMO_EXPAND[VOWEL[vowel + 1]] = { VOWEL[base + 1], second }
+	end
+end
 
 local function rendered(state: State): string
 	if state.lead == nil then
@@ -135,6 +154,72 @@ end
 
 function HangulInput.text(state: State): string
 	return state.committed .. rendered(state)
+end
+
+local function pushLead(parts: {string}, lead: number)
+	local base = LEAD_UNDO[lead]
+	if base ~= nil then
+		table.insert(parts, LEAD[base + 1])
+		table.insert(parts, LEAD[base + 1])
+	else
+		table.insert(parts, LEAD[lead + 1])
+	end
+end
+
+local function pushSyllable(parts: {string}, code: number)
+	local syllable = code - 0xAC00
+	local lead = math.floor(syllable / 588)
+	local vowel = math.floor((syllable % 588) / 28)
+	local tail = syllable % 28
+	pushLead(parts, lead)
+	local baseVowel = VOWEL_UNDO[vowel]
+	if baseVowel ~= nil then
+		table.insert(parts, VOWEL[baseVowel + 1])
+		local second = VOWEL_SECOND[vowel]
+		if second ~= nil then
+			table.insert(parts, second)
+		end
+	else
+		table.insert(parts, VOWEL[vowel + 1])
+	end
+	if tail == 0 then
+		return
+	end
+	local split = TAIL_SPLIT[tail]
+	if split ~= nil then
+		local stay = TAIL_LEAD[split.tail]
+		if stay ~= nil then
+			pushLead(parts, stay)
+		end
+		pushLead(parts, split.lead)
+	else
+		local leadIndex = TAIL_LEAD[tail]
+		if leadIndex ~= nil then
+			pushLead(parts, leadIndex)
+		end
+	end
+end
+
+-- Jamo order used to tell a composing syllable from a real typo. Doubled letters and
+-- compound vowels unfold to the same strokes the keyboard already applies.
+function HangulInput.pieces(text: string): {string}
+	local parts = {}
+	for _, code in utf8.codes(text) do
+		if code >= 0xAC00 and code <= 0xD7A3 then
+			pushSyllable(parts, code)
+		else
+			local char = utf8.char(code)
+			local extra = JAMO_EXPAND[char]
+			if extra ~= nil then
+				for _, piece in extra do
+					table.insert(parts, piece)
+				end
+			else
+				table.insert(parts, char)
+			end
+		end
+	end
+	return parts
 end
 
 function HangulInput.key(state: State, key: string): boolean
@@ -281,6 +366,11 @@ function HangulInput.selfCheck()
 	HangulInput.key(undone, "k")
 	assert(HangulInput.text(undone) == "사과", "typing the vowel again restores the word")
 	assert(typeKeys("dnflsms gkaRp shfdkdy") == "우리는 함께 놀아요", "spaces stay between the composed words")
+	assert(table.concat(HangulInput.pieces("사고"), ",") == "ㅅ,ㅏ,ㄱ,ㅗ", "고 is still on the way to 과")
+	assert(table.concat(HangulInput.pieces("사과"), ",") == "ㅅ,ㅏ,ㄱ,ㅗ,ㅏ")
+	assert(table.concat(HangulInput.pieces("사ㄱ"), ",") == "ㅅ,ㅏ,ㄱ")
+	assert(table.concat(HangulInput.pieces(typeKeys("tkr")), ",") == "ㅅ,ㅏ,ㄱ", "삭 keeps the batchim that starts 과")
+	assert(table.concat(HangulInput.pieces("ㄲ"), ",") == "ㄱ,ㄱ", "a doubled lead is the two keys that build it")
 end
 
 return HangulInput

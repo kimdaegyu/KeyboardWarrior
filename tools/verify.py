@@ -616,9 +616,6 @@ def typing_plan(width, height, show_keys):
     inner = max(0, width - margin * 2)
     question_width = inner
     view_lane = 0
-    if compact and show_keys and question_width > 360:
-        view_lane = question_width - 360
-        question_width = 360
     view_gap = max(0, height - (margin * 2 + block_height + key_block))
     return {
         "rowHeight": row_height,
@@ -706,8 +703,9 @@ def check_m2_rules():
     phone = typing_plan(568, 320, True)
     require(phone["rowHeight"] == 36 and phone["keyBlock"] == 156, "four phone key rows")
     require(phone["questionHeight"] == 51 and phone["inputHeight"] == 22 and phone["timeHeight"] == 36, "phone prompt and input")
-    require(phone["questionWidth"] == 360, "phone rank drawer")
-    require(phone["viewLane"] == 196 and phone["viewGap"] == 35, "phone keeps an arena lane beside the prompt")
+    require(phone["questionWidth"] == 568 - 2 * phone["margin"], "568×320 prompt spans the content width inside the margins")
+    require(typing_plan(568, 320, False)["questionWidth"] == phone["questionWidth"], "opening or closing the keyboard keeps the prompt width")
+    require(phone["viewLane"] == 0 and phone["viewGap"] == 35, "the prompt uses the keyboard edges and keeps the arena gap")
     used = phone["margin"] * 2 + phone["blockHeight"] + phone["keyBlock"]
     require(used + phone["viewGap"] == 320, "568×320 shows the prompt, keys, and an arena gap")
     desktop = typing_plan(1366, 768, False)
@@ -759,6 +757,7 @@ def check_m2_rules():
     require('WaitForChild("PlayerModule")' not in pad and "ChildAdded" in pad, "a missing PlayerModule does not warn")
     require("recentlyHandled" not in pad and "0.02" not in pad, "a second O is not dropped by a fixed time window")
     require("setIme" in pad and "utf8.offset" in pad and "HangulInput" in pad and "settleField" in pad, "Korean assembly uses the typed syllable and still settles once")
+    require("armRepeat" in pad and "takeRepeats" in pad and "backspaceOwner" in pad and "suspendCapture" in pad and "stopRepeat" in pad, "Backspace repeats on one path and stops when the question changes")
     focus = pad[pad.find("hardware.FocusLost"):pad.find("local ownership")]
     require("task.defer" not in focus and "composeEvent" in pad, "IME completion follows the text event, not a delay")
     require("qwertyuiop" in pad.replace('", "', "") or all(part in pad for part in ("q", "w", "e", "r", "t", "y")), "QWERTY")
@@ -766,6 +765,8 @@ def check_m2_rules():
     typing = (ROOT / "src/StarterPlayerScripts/TypingScreen.luau").read_text(encoding="utf-8")
     require("TypingPad" in typing and "QuestionSubmit" in typing, "match answers still submit through the shared pad")
     require("TypingLayout.plan" in typing and "CompactHeight" in typing and "Match.TypeHere" in typing, "shared layout")
+    require("inputMismatch" in typing and "TypingFit" in typing and "MinReadable" in typing and "lineOffset" in typing, "match text fits one line and warns on a mismatch")
+    require("stopRepeat" in typing and "origin + plan.margin" in typing and "size.X - plan.questionWidth" not in typing, "the match prompt shares the keyboard edges and releases a held Backspace")
     require("acceptEnter" in typing and "autoSubmits" in typing and "usesIme" in typing and "settleField" in typing and "MatchCamera.setPlaying" in typing and "screen.BackgroundTransparency = 1" in typing, "the match returns focus and shows the arena")
     require("size.Y - plan.margin - plan.keyBlock" in typing, "the touch keyboard stays at the bottom of the arena gap")
     require('SoundManager.play("MatchDoubleStart")' in typing and "doubleHeardMatch" in typing and "DoubleScoreSeconds" in typing and "timeText ..=" not in typing, "the double-score mark plays once from the real remaining time")

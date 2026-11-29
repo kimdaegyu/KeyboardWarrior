@@ -71,12 +71,10 @@ function TypingLayout.plan(width: number, height: number, showKeys: boolean, com
 		blockHeight += extra
 	end
 	local inner = math.max(0, width - margin * 2)
+	-- The prompt, status row, and touch keys share this width. Opening the keyboard
+	-- or attaching a hardware keyboard changes the height budget, not the width.
 	local questionWidth = inner
 	local viewLane = 0
-	if compact and showKeys and questionWidth > 360 then
-		viewLane = questionWidth - 360
-		questionWidth = 360
-	end
 	local viewGap = math.max(0, height - (margin * 2 + blockHeight + keyBlock))
 	return {
 		margin = margin,
@@ -185,6 +183,36 @@ function TypingLayout.usedHeight(plan: Plan): number
 	return plan.margin * 2 + plan.blockHeight + plan.keyBlock
 end
 
+-- The input stops shrinking here and scrolls instead. Status and prompt text may go lower so a translation still fits.
+TypingLayout.MinReadable = 12
+
+function TypingLayout.fitTextSize(measure: (number) -> number, limit: number, preferred: number, minimum: number): number
+	local floorSize = math.max(1, minimum)
+	local ceiling = math.max(floorSize, preferred)
+	if limit <= 0 or measure(ceiling) <= limit then
+		return ceiling
+	end
+	local low = floorSize
+	local high = ceiling
+	while low < high do
+		local mid = math.ceil((low + high) / 2)
+		if measure(mid) <= limit then
+			low = mid
+		else
+			high = mid - 1
+		end
+	end
+	return low
+end
+
+-- A line that fits is centered. A longer line keeps the caret, which is the trailing edge, inside the view.
+function TypingLayout.lineOffset(textWidth: number, viewWidth: number): number
+	if viewWidth <= 0 or textWidth <= viewWidth then
+		return math.floor((math.max(0, viewWidth) - math.max(0, textWidth)) / 2)
+	end
+	return viewWidth - textWidth
+end
+
 function TypingLayout.selfCheck()
 	local phone = TypingLayout.plan(568, 320, true)
 	assert(phone.showKeys and phone.keyRows == 4)
@@ -192,9 +220,21 @@ function TypingLayout.selfCheck()
 	assert(phone.keyBlock == 156, `phone keys {phone.keyBlock}`)
 	assert(phone.questionHeight == 51, `phone question {phone.questionHeight}`)
 	assert(phone.inputHeight == 22 and phone.timeHeight == 36)
-	assert(phone.questionWidth == 360)
-	assert(phone.viewLane == 196, `phone arena lane {phone.viewLane}`)
+	assert(phone.questionWidth == 568 - 2 * phone.margin, "568×320 prompt spans the content width inside the margins")
+	assert(phone.viewLane == 0, "the prompt uses the same edges as the touch keys")
+	assert(TypingLayout.plan(568, 320, false).questionWidth == phone.questionWidth, "closing the keyboard keeps the prompt width")
 	assert(phone.viewGap == 35, `phone arena gap {phone.viewGap}`)
+	local tablet = TypingLayout.plan(1024, 768, true)
+	assert(tablet.questionWidth == 1024 - 2 * tablet.margin, "a tablet prompt spans the content width inside the margins")
+	assert(TypingLayout.plan(1024, 768, false).questionWidth == tablet.questionWidth, "a tablet keyboard does not change the prompt width")
+	local function widthOf(size: number): number
+		return size * 8
+	end
+	assert(TypingLayout.fitTextSize(widthOf, 80, 20, 1) == 10, "the largest size that fits is chosen")
+	assert(TypingLayout.fitTextSize(widthOf, 80, 20, 12) == 12, "input text stops at the readable size")
+	assert(TypingLayout.fitTextSize(widthOf, 400, 20, 12) == 20, "a short line keeps the preferred size")
+	assert(TypingLayout.lineOffset(40, 100) == 30 and TypingLayout.lineOffset(150, 100) == -50, "overflow follows the caret and a short line stays centered")
+	assert(TypingLayout.MinReadable == 12)
 	assert(TypingLayout.usedHeight(phone) + phone.viewGap == 320, "568×320 keeps the prompt, keys, and an arena gap")
 
 	local desktop = TypingLayout.plan(1366, 768, false)

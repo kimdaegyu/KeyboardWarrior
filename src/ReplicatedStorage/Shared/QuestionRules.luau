@@ -432,8 +432,48 @@ function QuestionRules.ensureSlot(order: MatchOrder, slot: number): Prompt?
 	return order.slots[slot]
 end
 
+local uppercaseAccents: {[string]: string} = {
+	["À"]="à", ["Á"]="á", ["Â"]="â", ["Ã"]="ã", ["Ç"]="ç", ["É"]="é", ["Ê"]="ê",
+	["Í"]="í", ["Ñ"]="ñ", ["Ó"]="ó", ["Ô"]="ô", ["Õ"]="õ", ["Ú"]="ú", ["Ü"]="ü",
+}
+local combiningMarks: {[string]: {[string]: string}} = {
+	["\u{300}"] = {a="à"},
+	["\u{301}"] = {a="á", e="é", i="í", o="ó", u="ú"},
+	["\u{302}"] = {a="â", e="ê", o="ô"},
+	["\u{303}"] = {a="ã", n="ñ", o="õ"},
+	["\u{308}"] = {u="ü"},
+	["\u{327}"] = {c="ç"},
+}
+local function foldedText(text: string): string
+	local lower = string.lower(text)
+	lower = string.gsub(lower, utf8.charpattern, uppercaseAccents)
+	return (string.gsub(lower, "([a-z])(\204[\128-\191])", function(base, mark)
+		local variants = combiningMarks[mark]
+		return if variants then variants[base] else nil
+	end))
+end
+
 function QuestionRules.matches(input: string, answer: string): boolean
-	return string.lower(input) == string.lower(answer)
+	return input == answer or foldedText(input) == foldedText(answer)
+end
+
+-- Empty text and a real prefix keep the normal ink. A Hangul syllable that can still
+-- become the next answer letter is a prefix too. Anything else warns immediately.
+function QuestionRules.inputMismatch(input: string, answer: string): boolean
+	if input == "" or answer == "" then
+		return false
+	end
+	local typed = HangulInput.pieces(foldedText(input))
+	local expected = HangulInput.pieces(foldedText(answer))
+	if #typed > #expected then
+		return true
+	end
+	for index, piece in ipairs(typed) do
+		if piece ~= expected[index] then
+			return true
+		end
+	end
+	return false
 end
 
 function QuestionRules.textFor(prompt: Prompt, language: string): string
@@ -1291,6 +1331,21 @@ function QuestionRules.selfCheck(rows: {SheetRow}, grades: {GradeRow}?)
 	end
 	assert(not QuestionRules.matches("벼", "별"), "a syllable without the final consonant is not the answer")
 	assert(QuestionRules.matches("별", "별"))
+	assert(not QuestionRules.inputMismatch("", "colorful") and not QuestionRules.inputMismatch("col", "colorful"), "an empty field and a prefix keep the normal ink")
+	assert(not QuestionRules.inputMismatch("COL", "colorful") and not QuestionRules.inputMismatch("col", "colorful"))
+	assert(QuestionRules.inputMismatch("colx", "colorful"), "the first wrong letter warns")
+	assert(not QuestionRules.inputMismatch("col", "colorful"), "backspace to a prefix clears the warning")
+	assert(not QuestionRules.inputMismatch("사", "사과"))
+	assert(not QuestionRules.inputMismatch("사ㄱ", "사과") and not QuestionRules.inputMismatch("삭", "사과") and not QuestionRules.inputMismatch("사고", "사과"), "a syllable that can still become 과 stays normal")
+	assert(not QuestionRules.inputMismatch("사과", "사과") and QuestionRules.inputMismatch("사코", "사과"))
+	assert(not QuestionRules.inputMismatch("보이지 않", "보이지 않는 곳에서"))
+	assert(QuestionRules.inputMismatch("보이지 않은", "보이지 않는 곳에서"), "a changed middle letter warns")
+	assert(not QuestionRules.inputMismatch("벼", "별"), "the final consonant can still be typed")
+	assert(not QuestionRules.inputMismatch("CAFÉ", "café") and not QuestionRules.inputMismatch("ca", "café"))
+	assert(QuestionRules.inputMismatch("cafe", "café"), "a missing accent follows the answer rule")
+	assert(not QuestionRules.inputMismatch("a\u{301}", "á"), "a combining accent folds before the prefix check")
+	assert(not QuestionRules.inputMismatch("play ", "play now") and QuestionRules.inputMismatch("playnow", "play now"), "spaces stay part of the prefix")
+	assert(QuestionRules.inputMismatch("colorful ", "colorful") and not QuestionRules.inputMismatch("a", ""), "extra text warns and a missing answer does not")
 	assert(QuestionRules.clip("사과", 1) == "사" and QuestionRules.clip("사과", 2) == "사과", "a length limit keeps a Hangul character whole")
 	assert(QuestionRules.autoSubmits("en") and QuestionRules.autoSubmits("ko") and QuestionRules.autoSubmits("ja"), "a displayed answer advances in every typing language")
 	assert(QuestionRules.usesIme("ko") and QuestionRules.usesIme("ja") and not QuestionRules.usesIme("en"), "English does not use an IME field")
